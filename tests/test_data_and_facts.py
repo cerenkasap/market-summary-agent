@@ -1,0 +1,82 @@
+from datetime import UTC, date, datetime, timedelta
+
+import pandas as pd
+import pytest
+
+from market_summary.data import (
+    DataError,
+    PriceHistory,
+    normalize_symbol,
+    parse_headlines,
+    session_in_progress,
+)
+from market_summary.facts import comparison_fact, price_facts, session_date
+
+
+def history(closes, volumes=None, symbol="TEST", **kwargs):
+    days = [date(2025, 1, 1) + timedelta(days=n) for n in range(len(closes))]
+    bars = pd.DataFrame({"close": closes, "volume": volumes or [1000] * len(closes)}, index=days, dtype=float)
+    return PriceHistory(symbol, bars, **kwargs)
+
+
+# 21 days alternating between 100 and 101, ending on 100.
+STEADY = [100 + n % 2 for n in range(21)]
+
+
+def test_symbols():
+    assert normalize_symbol(" aapl ") == "AAPL"
+    assert normalize_symbol("eurusd") == "EURUSD=X"
+    assert normalize_symbol("GOOGLE") == "GOOGLE"
+    with pytest.raises(DataError):
+        normalize_symbol("buy now!")
+
+
+def test_facts_measure_the_last_session_against_earlier_ones():
+    facts = price_facts(history([*STEADY, 105], [1000] * 21 + [3000]))
+    assert facts["daily change"].value == pytest.approx(5)
+    assert facts["typical daily move over 20 days"].value == pytest.approx(0.995, abs=0.001)
+    assert facts["move as a multiple of typical"].value == pytest.approx(5.02, abs=0.01)
+    assert facts["volume as a multiple of average"].value == pytest.approx(3)
+
+
+def test_partial_session_volume_is_left_out():
+    facts = price_facts(history([*STEADY, 105], in_progress=True))
+    assert not any("volume" in name for name in facts)
+
+
+def test_short_history_is_refused():
+    with pytest.raises(DataError):
+        price_facts(history([100, 101]))
+
+
+def test_comparison_uses_the_same_day():
+    other = history([50, 51, 60], symbol="SPY")
+    assert comparison_fact(other, date(2025, 1, 2)).value == pytest.approx(2)
+    with pytest.raises(DataError):
+        comparison_fact(other, date(2025, 2, 1))
+    assert session_date(other) == date(2025, 1, 3)
+
+
+def test_session_in_progress():
+    end = datetime(2025, 1, 3, 21, tzinfo=UTC)
+    metadata = {"currentTradingPeriod": {"regular": {"end": end}}}
+    assert session_in_progress(metadata, end.date(), end - timedelta(hours=1))
+    assert not session_in_progress(metadata, end.date(), end + timedelta(hours=1))
+    assert not session_in_progress(metadata, date(2025, 1, 2), end - timedelta(hours=1))
+    assert not session_in_progress({}, end.date(), end)
+
+
+def test_headlines_are_recent_sorted_and_numbered():
+    def article(title, published):
+        return {"content": {"title": title, "pubDate": published, "provider": None}}
+
+    found = parse_headlines(
+        [
+            article("Old", "2025-01-01T10:00:00Z"),
+            article("Earlier", "2025-01-09T10:00:00Z"),
+            article("Latest", "2025-01-10T10:00:00Z"),
+            article("Undated", None),
+        ],
+        as_of=date(2025, 1, 10),
+    )
+    assert [(h.id, h.title) for h in found] == [("H1", "Latest"), ("H2", "Earlier")]
