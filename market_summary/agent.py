@@ -12,7 +12,7 @@ from openai import OpenAIError
 from pydantic import BaseModel, Field, ValidationError
 
 from .checks import Report, check_report
-from .data import DataError, Headline, MarketData, normalize_symbol
+from .data import DataError, Headline, MarketData, PriceHistory, normalize_symbol
 from .facts import Fact, comparison_fact, price_facts, session_date
 
 MAX_RESEARCH_ROUNDS = 3
@@ -49,8 +49,7 @@ class compare_with(BaseModel):
 class State(TypedDict, total=False):
     ticker: str
     symbol: str
-    currency: str | None
-    in_progress: bool
+    history: PriceHistory
     day: date
     facts: Annotated[dict[str, Fact], operator.or_]
     headlines: list[Headline]
@@ -66,7 +65,7 @@ class State(TypedDict, total=False):
 
 def describe_facts(state: State) -> str:
     lines = [f"- {name}: {fact}" for name, fact in state["facts"].items()]
-    if state["in_progress"]:
+    if state["history"].in_progress:
         lines.append("- The session is still trading, so these numbers are not final.")
     return "\n".join(lines)
 
@@ -103,8 +102,7 @@ def build_graph(data: MarketData, model: Any | None):
             history = data.prices(symbol)
             return {
                 "symbol": symbol,
-                "currency": history.currency,
-                "in_progress": history.in_progress,
+                "history": history,
                 "day": session_date(history),
                 "facts": price_facts(history),
                 "headlines": [],
@@ -146,7 +144,7 @@ def build_graph(data: MarketData, model: Any | None):
                 if number >= MAX_CALLS_PER_ROUND:
                     result = "Skipped: too many calls in one round."
                 elif call["name"] == "get_headlines":
-                    headlines = data.headlines(state["symbol"], state["day"])
+                    headlines = data.headlines(state["history"])
                     result = describe_headlines(headlines)
                 elif call["name"] == "compare_with":
                     symbol = normalize_symbol(str(call["args"].get("symbol", "")))

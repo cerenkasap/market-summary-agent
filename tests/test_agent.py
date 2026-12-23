@@ -29,7 +29,7 @@ class FakeData:
             return history([*STEADY, 101], symbol="SPY")
         raise DataError(f"No prices for {symbol}.")
 
-    def headlines(self, symbol, as_of):
+    def headlines(self, history):
         return [HEADLINE]
 
 

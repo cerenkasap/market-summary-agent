@@ -28,8 +28,8 @@ def as_dict(state: State) -> dict:
     return {
         "ticker": state["symbol"],
         "session": state["day"].isoformat(),
-        "session_in_progress": state["in_progress"],
-        "currency": state["currency"],
+        "session_in_progress": state["history"].in_progress,
+        "currency": state["history"].currency,
         "status": state["status"],
         "note": state.get("note"),
         "facts": {name: round(fact.value, 4) for name, fact in state["facts"].items()},

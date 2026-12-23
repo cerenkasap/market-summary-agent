@@ -2,8 +2,9 @@
 
 import re
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from typing import Protocol
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import yfinance as yf
@@ -13,7 +14,7 @@ CURRENCIES = {
     "KRW", "MXN", "NOK", "NZD", "PLN", "SEK", "SGD", "TRY", "USD", "ZAR",
 }  # fmt: skip
 
-HEADLINE_DAYS = 3
+MAX_HEADLINES = 25
 
 
 class DataError(Exception):
@@ -28,6 +29,7 @@ class PriceHistory:
     bars: pd.DataFrame
     currency: str | None = None
     in_progress: bool = False
+    timezone: str = "UTC"
 
 
 @dataclass(frozen=True)
@@ -43,7 +45,7 @@ class Headline:
 class MarketData(Protocol):
     def prices(self, symbol: str) -> PriceHistory: ...
 
-    def headlines(self, symbol: str, as_of: date) -> list[Headline]: ...
+    def headlines(self, history: PriceHistory) -> list[Headline]: ...
 
 
 def normalize_symbol(text: str) -> str:
@@ -64,9 +66,28 @@ def session_in_progress(metadata: dict, last_bar: date, now: datetime) -> bool:
     return end.date() == last_bar and now < end
 
 
-def parse_headlines(articles: list[dict], as_of: date, limit: int = 8) -> list[Headline]:
-    """Keep dated articles from around the session, newest first, and number them H1, H2, ..."""
-    earliest = as_of - timedelta(days=HEADLINE_DAYS)
+def fill_latest_close(frame: pd.DataFrame, metadata: dict) -> pd.DataFrame:
+    """Yahoo can leave the newest daily close empty until the next open. Take it from the quote."""
+    quoted_at, price = metadata.get("regularMarketTime"), metadata.get("regularMarketPrice")
+    if (
+        price
+        and isinstance(quoted_at, datetime)
+        and pd.isna(frame["Close"].iloc[-1])
+        and quoted_at.date() == frame.index[-1].date()
+    ):
+        frame = frame.copy()
+        frame.iloc[-1, frame.columns.get_loc("Close")] = price
+    return frame
+
+
+def parse_headlines(articles: list[dict], history: PriceHistory) -> list[Headline]:
+    """Articles from the previous session's day through the session's day, newest first.
+
+    Later articles are left out, because news from after a session cannot have moved it.
+    Days are counted in the exchange's time zone.
+    """
+    first, last = history.bars.index[-2], history.bars.index[-1]
+    zone = ZoneInfo(history.timezone)
     found = []
     for article in articles:
         content = article.get("content") or {}
@@ -74,7 +95,7 @@ def parse_headlines(articles: list[dict], as_of: date, limit: int = 8) -> list[H
         if not title or not published:
             continue
         when = datetime.fromisoformat(published)
-        if when.date() < earliest:
+        if not first <= when.astimezone(zone).date() <= last:
             continue
         found.append((when, content))
 
@@ -88,7 +109,7 @@ def parse_headlines(articles: list[dict], as_of: date, limit: int = 8) -> list[H
             summary=content.get("summary") or "",
             url=(content.get("canonicalUrl") or {}).get("url") or "",
         )
-        for number, (when, content) in enumerate(found[:limit], start=1)
+        for number, (when, content) in enumerate(found[:MAX_HEADLINES], start=1)
     ]
 
 
@@ -104,19 +125,22 @@ class YahooFinance:
         if frame.empty:
             raise DataError(f"Yahoo Finance returned no prices for {symbol}.")
 
-        bars = frame[["Close", "Volume"]].dropna(subset=["Close"])
+        bars = fill_latest_close(frame, metadata)[["Close", "Volume"]].dropna(subset=["Close"])
+        if len(bars) < 2:
+            raise DataError(f"Yahoo Finance returned too few prices for {symbol}.")
         bars.columns = ["close", "volume"]
         bars.index = [stamp.date() for stamp in bars.index]
         return PriceHistory(
             symbol=symbol,
             bars=bars,
             currency=metadata.get("currency"),
+            timezone=metadata.get("exchangeTimezoneName") or "UTC",
             in_progress=session_in_progress(metadata, bars.index[-1], datetime.now(UTC)),
         )
 
-    def headlines(self, symbol: str, as_of: date) -> list[Headline]:
+    def headlines(self, history: PriceHistory) -> list[Headline]:
         try:
-            articles = yf.Ticker(symbol).get_news(count=20)
+            articles = yf.Ticker(history.symbol).get_news(count=100)
         except Exception as error:
-            raise DataError(f"Could not load headlines for {symbol}: {error}") from error
-        return parse_headlines(articles, as_of)
+            raise DataError(f"Could not load headlines for {history.symbol}: {error}") from error
+        return parse_headlines(articles, history)

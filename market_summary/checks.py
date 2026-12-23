@@ -85,14 +85,15 @@ def unsupported_numbers(text: str, facts: Iterable[Fact], sources: str = "") -> 
         matching = [
             fact
             for fact in facts
-            if (fact.kind == "percent") == is_percent and abs(abs(fact.value) - value) <= tolerance
+            if (fact.kind in ("percent", "size")) == is_percent and abs(abs(fact.value) - value) <= tolerance
         ]
         stated = match[0].strip()
         if not matching:
             problems.append(f"{stated} is not in the facts.")
             continue
         direction = {"-": -1, "\u2212": -1, "+": 1}.get(match["sign"]) or _direction(text[: match.start()])
-        if is_percent and direction and all(fact.value * direction < 0 for fact in matching):
+        wrong_way = all(fact.kind == "percent" and fact.value * direction < 0 for fact in matching)
+        if is_percent and direction and wrong_way:
             problems.append(f"{stated} is described as moving the wrong way.")
     return problems
 

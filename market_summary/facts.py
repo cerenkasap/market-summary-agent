@@ -12,11 +12,13 @@ LOOKBACK = 20
 class Fact:
     name: str
     value: float
-    kind: str  # "percent", "price", "volume" or "ratio"
+    kind: str  # "percent", "size" (a percentage with no direction), "price", "volume" or "ratio"
 
     def __str__(self) -> str:
         if self.kind == "percent":
             return f"{self.value:+.2f}%"
+        if self.kind == "size":
+            return f"{self.value:.2f}%"
         if self.kind == "volume":
             return f"{self.value:,.0f}"
         if self.kind == "ratio":
@@ -47,7 +49,7 @@ def price_facts(history: PriceHistory) -> dict[str, Fact]:
     # Today is left out of its own yardstick, so a big move cannot make itself look normal.
     typical = returns.iloc[-LOOKBACK - 1 : -1].abs().mean()
     if typical > 0:
-        facts.append(Fact("typical daily move over 20 days", typical, "percent"))
+        facts.append(Fact("typical daily move over 20 days", typical, "size"))
         facts.append(Fact("move as a multiple of typical", abs(change) / typical, "ratio"))
 
     # Volume from a session still trading is not comparable with full days. FX has none.

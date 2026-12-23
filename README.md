@@ -38,11 +38,35 @@ python main.py AAPL
 python main.py EURUSD --json    # structured output, including any rejected drafts
 ```
 
+Real output of the first command, run on December 23, 2026 before the market opened:
+
+```text
+AAPL, session of 2026-12-22
+
+AAPL fell 0.14% to 341.54. That is 0.1 times its typical daily move over the previous 20 days. Volume was 0.7 times its average.
+
+Facts
+  last price: 341.54
+  previous close: 342.01
+  change: -0.4700
+  daily change: -0.14%
+  5-day change: +4.23%
+  typical daily move over 20 days: 1.16%
+  move as a multiple of typical: 0.1
+  volume: 32,482,204
+  average volume over 20 days: 47,380,085
+  volume as a multiple of average: 0.7
+
+Note: No language model was used. This text was filled in from the facts above.
+```
+
 ## Design choices
 
 **Checks are code, not a second model.** The same draft always gets the same verdict, and each rejection has a specific reason that goes back to the writer. Numbers are compared at the precision written, so 1.8% matches 1.82% but 1.83% does not.
 
 **Moves are judged against the ticker's own history.** A 2% day means something different for a utility than for a small biotech. The report compares each move with the average size of the previous 20 daily moves, leaving out the day being explained.
+
+**Only news from the right days counts.** Headlines published after the session's day are dropped, since they can't have caused the move.
 
 **Unfinished sessions are marked.** While the market is open, the report says so and leaves out volume, because a partial day can't be compared with full ones.
 

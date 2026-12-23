@@ -12,6 +12,7 @@ FACTS = {
     for fact in [
         Fact("last price", 213.49, "price"),
         Fact("daily change", 1.8231, "percent"),
+        Fact("typical daily move over 20 days", 1.16, "size"),
         Fact("SPY daily change", -0.42, "percent"),
         Fact("volume", 60_107_582, "volume"),
         Fact("volume as a multiple of average", 1.24, "ratio"),
@@ -35,6 +36,7 @@ def report(summary="Shares rose 1.82%.", drivers=(), explained=False):
         "Shares gained 1.8% while SPY fell 0.4%.",
         "The move was +1.82%, against \u22120.42% for SPY.",
         "Volume was 60.1 million, or 1.2 times the 20-day average.",
+        "The move was down from a typical 1.16%.",
         "The S&P 500 was lower, with SPY down 0.42%.",
         "Volume reached 60,107,582, well above average.",
     ],

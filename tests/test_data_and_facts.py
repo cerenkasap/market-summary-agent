@@ -6,6 +6,7 @@ import pytest
 from market_summary.data import (
     DataError,
     PriceHistory,
+    fill_latest_close,
     normalize_symbol,
     parse_headlines,
     session_in_progress,
@@ -66,17 +67,28 @@ def test_session_in_progress():
     assert not session_in_progress({}, end.date(), end)
 
 
-def test_headlines_are_recent_sorted_and_numbered():
+def test_missing_latest_close_comes_from_the_quote():
+    days = pd.to_datetime(["2025-01-02", "2025-01-03"])
+    frame = pd.DataFrame({"Close": [100.0, None], "Volume": [10, 20]}, index=days)
+    quote = {"regularMarketPrice": 102.0, "regularMarketTime": pd.Timestamp("2025-01-03 16:00")}
+    assert fill_latest_close(frame, quote)["Close"].tolist() == [100, 102]
+    old_quote = {**quote, "regularMarketTime": pd.Timestamp("2025-01-02 16:00")}
+    assert pd.isna(fill_latest_close(frame, old_quote)["Close"].iloc[-1])
+
+
+def test_headlines_come_from_the_session_window():
     def article(title, published):
         return {"content": {"title": title, "pubDate": published, "provider": None}}
 
+    two_sessions = history([100, 101], timezone="America/New_York")  # January 1 and 2
     found = parse_headlines(
         [
-            article("Old", "2025-01-01T10:00:00Z"),
-            article("Earlier", "2025-01-09T10:00:00Z"),
-            article("Latest", "2025-01-10T10:00:00Z"),
+            article("Too old", "2025-01-01T04:00:00Z"),  # still December 31 in New York
+            article("Earlier", "2025-01-01T22:00:00Z"),
+            article("That evening", "2025-01-03T01:00:00Z"),  # still January 2 in New York
+            article("Next day", "2025-01-03T14:00:00Z"),
             article("Undated", None),
         ],
-        as_of=date(2025, 1, 10),
+        two_sessions,
     )
-    assert [(h.id, h.title) for h in found] == [("H1", "Latest"), ("H2", "Earlier")]
+    assert [(h.id, h.title) for h in found] == [("H1", "That evening"), ("H2", "Earlier")]
